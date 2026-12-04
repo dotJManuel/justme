@@ -51,11 +51,25 @@ import {
   tableDelCol,
   tableDelRow,
   tableHasContent,
+  tableMoveCol,
+  tableMoveRow,
+  moveItem,
+  clampWidth,
+  NEW_COL_WIDTH,
   tableSetCell,
 } from './notas.blocks';
 import { ImageError, prepareImage } from './notas.images';
 import { Sortable } from './notas.sortable';
 import { NotasService } from './notas.service';
+
+/** El arrastre sigue aunque el puntero salga del asa. */
+function capture(el: HTMLElement, pointerId: number) {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    /* sin captura, los eventos llegan mientras el puntero esté encima */
+  }
+}
 
 /**
  * Pinta el HTML (ya limpio) de un bloque dentro de un elemento editable. Mientras se escribe, el DOM manda y el
@@ -241,23 +255,49 @@ const markOf = (e: KeyboardEvent): Mark | null => {
             }
           }
           @case ('table') {
-            <div class="tblw" (focusin)="onTableFocus(b.id, $event)" (focusout)="onTableBlur($event)">
+            <div class="tblw" [class.edit]="!readonly()" (focusin)="onTableFocus(b.id, $event)" (focusout)="onTableBlur($event)">
               <div class="scroll">
-                <table>
-                  @for (row of b.rows; track $index; let r = $index) {
-                    <tr [class.head]="r === 0">
-                      @for (cell of row; track $index; let c = $index) {
-                        <td>
-                          <div
-                            class="rt cell" [appRich]="cell" [attr.data-id]="b.id" [attr.data-cell]="r + ',' + c" role="textbox" aria-multiline="false"
-                            [attr.contenteditable]="readonly() ? 'false' : 'true'" [attr.aria-readonly]="readonly()" spellcheck="true"
-                            [attr.aria-label]="(r === 0 ? 'Encabezado, columna ' : 'Fila ' + (r + 1) + ', columna ') + (c + 1)"
-                            (input)="onCell(i, r, c, $event)" (keydown)="onCellKey(i, r, c, $event)" (paste)="onCellPaste($event)" (drop)="$event.preventDefault()"
-                          ></div>
-                        </td>
-                      }
-                    </tr>
-                  }
+                <table [style.width.px]="tableWidth(b)" [style.min-width.px]="b.widths ? null : (b.rows?.[0]?.length ?? 1) * 110">
+                  <colgroup>
+                    @for (cell of b.rows?.[0]; track $index; let c = $index) {
+                      <col [style.width.px]="b.widths?.[c]" />
+                    }
+                  </colgroup>
+                  <tbody>
+                    @for (row of b.rows; track $index; let r = $index) {
+                      <tr [class.head]="r === 0">
+                        @for (cell of row; track $index; let c = $index) {
+                          <td [attr.data-mark]="tableMark(b.id, r, c)">
+                            <div
+                              class="rt cell" [appRich]="cell" [attr.data-id]="b.id" [attr.data-cell]="r + ',' + c" role="textbox" aria-multiline="false"
+                              [attr.contenteditable]="readonly() ? 'false' : 'true'" [attr.aria-readonly]="readonly()" spellcheck="true"
+                              [attr.aria-label]="(r === 0 ? 'Encabezado, columna ' : 'Fila ' + (r + 1) + ', columna ') + (c + 1)"
+                              (input)="onCell(i, r, c, $event)" (keydown)="onCellKey(i, r, c, $event)" (paste)="onCellPaste($event)" (drop)="$event.preventDefault()"
+                            ></div>
+                            @if (!readonly()) {
+                              @if (r === 0) {
+                                <button
+                                  type="button" class="th col" [attr.data-grip]="'col' + c" [attr.aria-label]="'Mover columna ' + (c + 1) + ': arrastra, o usa las flechas izquierda y derecha'"
+                                  (pointerdown)="gripDown($event, i, 'col', c)" (pointermove)="gripMove($event)" (pointerup)="gripUp($event)" (pointercancel)="gripCancel()" (keydown)="gripKey($event, i, 'col', c)"
+                                ><app-icon name="grip" [size]="14" [stroke]="2.6" /></button>
+                              }
+                              @if (c === 0) {
+                                <button
+                                  type="button" class="th row" [attr.data-grip]="'row' + r" [attr.aria-label]="'Mover fila ' + (r + 1) + ': arrastra, o usa las flechas arriba y abajo'"
+                                  (pointerdown)="gripDown($event, i, 'row', r)" (pointermove)="gripMove($event)" (pointerup)="gripUp($event)" (pointercancel)="gripCancel()" (keydown)="gripKey($event, i, 'row', r)"
+                                ><app-icon name="grip" [size]="14" [stroke]="2.6" /></button>
+                              }
+                              <span
+                                class="rz" role="separator" aria-orientation="vertical" [attr.tabindex]="r === 0 ? 0 : null" [attr.aria-hidden]="r === 0 ? null : true"
+                                [attr.aria-label]="r === 0 ? 'Ancho de la columna ' + (c + 1) + ': flechas izquierda y derecha; doble clic para repartir' : null"
+                                (pointerdown)="resizeDown($event, i, c)" (pointermove)="resizeMove($event)" (pointerup)="resizeEnd()" (pointercancel)="resizeEnd()" (dblclick)="resetWidths(i)" (keydown)="resizeKey($event, i, c)"
+                              ></span>
+                            }
+                          </td>
+                        }
+                      </tr>
+                    }
+                  </tbody>
                 </table>
               </div>
               @if (!readonly() && tblFocus()?.id === b.id) {
@@ -440,17 +480,35 @@ const markOf = (e: KeyboardEvent): Mark | null => {
 
     /* Tabla */
     .tblw { flex: 1; min-width: 0; margin: 6px 0; }
-    .scroll { overflow-x: auto; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--bd2); }
-    table { width: 100%; min-width: 100%; border-collapse: collapse; table-layout: fixed; }
-    td { min-width: 110px; padding: 0; border: 1px solid var(--bd2); vertical-align: top; }
-    tr:first-child td { border-top: 0; }
-    tr:last-child td { border-bottom: 0; }
-    td:first-child { border-left: 0; }
-    td:last-child { border-right: 0; }
-    td .rt { min-height: 38px; padding: 6px 10px; border-radius: 0; font-size: 15px; line-height: 24px; }
+    .scroll { overflow-x: auto; }
+    /* Al editar se deja margen arriba y a la izquierda para las asas de columnas y filas. */
+    .tblw.edit .scroll { padding: 12px 8px 4px 12px; margin-left: -4px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    td { position: relative; padding: 0; border: 1px solid var(--bd2); vertical-align: top; }
+    td .rt { min-height: 38px; padding: 6px 10px; border-radius: 0; font-size: 15px; line-height: 24px; overflow-wrap: anywhere; }
     td .rt:focus { background: var(--acs); }
     tr.head td { background: var(--s2); }
     tr.head .rt { font-weight: 650; }
+    .th {
+      position: absolute; z-index: 3; display: grid; place-items: center; padding: 0; border: 1px solid var(--bd2); border-radius: 6px; background: var(--sf); color: var(--tx2);
+      cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; opacity: 0; pointer-events: none;
+    }
+    .th.col { top: -11px; left: 50%; width: 32px; height: 20px; transform: translateX(-50%); }
+    .th.col app-icon { transform: rotate(90deg); }
+    .th.row { left: -11px; top: 50%; width: 20px; height: 28px; transform: translateY(-50%); }
+    .tblw:hover .th, .tblw:focus-within .th { opacity: 1; pointer-events: auto; }
+    .th:hover, .th:focus-visible { background: var(--s2); color: var(--tx); }
+    .th:active { cursor: grabbing; }
+    /* Borde derecho de cada celda: se arrastra para cambiar el ancho de la columna. */
+    .rz { position: absolute; z-index: 2; top: -1px; bottom: -1px; right: -5px; width: 9px; cursor: col-resize; touch-action: none; }
+    .rz::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 3px; border-radius: 2px; }
+    .rz:hover::after, .rz:focus-visible::after, td[data-mark='rz'] .rz::after { background: var(--ac); }
+    @media (hover: none) { .rz { right: -8px; width: 15px; } .rz::after { left: 6px; } }
+    td[data-mark='src'] { background: var(--acs); }
+    td[data-mark='left'] { box-shadow: inset 3px 0 0 var(--ac); }
+    td[data-mark='right'] { box-shadow: inset -3px 0 0 var(--ac); }
+    td[data-mark='top'] { box-shadow: inset 0 3px 0 var(--ac); }
+    td[data-mark='bottom'] { box-shadow: inset 0 -3px 0 var(--ac); }
     .tbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .tbar button {
       display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: var(--s2); color: var(--tx); cursor: pointer;
@@ -568,6 +626,10 @@ export class BlockEditor {
 
   /** La celda de tabla donde está el cursor (para mostrar sus opciones). */
   protected readonly tblFocus = signal<{ id: string; r: number; c: number } | null>(null);
+  /** Fila o columna que se está arrastrando por su asa, y el lugar donde caería. */
+  protected readonly tblDrag = signal<{ id: string; i: number; axis: 'row' | 'col'; from: number; to: number; pointerId: number; x: number; y: number; moved: boolean } | null>(null);
+  /** Columna cuyo ancho se está cambiando. */
+  protected readonly tblResize = signal<{ id: string; i: number; c: number; pointerId: number; x: number; widths: number[] } | null>(null);
 
   protected readonly emojiOpen = signal(false);
   private emojiTarget: EmojiTarget | null = null;
@@ -1172,6 +1234,152 @@ export class BlockEditor {
     if (!wrap.contains(e.relatedTarget as Node | null)) this.tblFocus.set(null);
   }
 
+  // Anchos de columna
+
+  protected tableWidth(b: Block): number | null {
+    return b.widths ? b.widths.reduce((s, w) => s + w, 0) : null;
+  }
+
+  /** Los anchos tal como se ven ahora (para partir de ahí aunque la tabla aún no tenga anchos propios). */
+  private measure(handle: HTMLElement): number[] {
+    const cells = handle.closest('table')?.querySelectorAll<HTMLElement>('tbody > tr:first-child > td') ?? [];
+    return Array.from(cells, (td) => clampWidth(td.getBoundingClientRect().width));
+  }
+
+  private setWidth(i: number, base: number[], c: number, width: number) {
+    const widths = base.map((w, k) => (k === c ? clampWidth(width) : w));
+    this.blocks.update((l) => l.map((b, k) => (k === i && b.rows ? { ...b, widths } : b)));
+  }
+
+  protected resizeDown(e: PointerEvent, i: number, c: number) {
+    const b = this.blocks()[i];
+    if (this.readonly() || !b || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    capture(handle, e.pointerId);
+    this.tblResize.set({ id: b.id, i, c, pointerId: e.pointerId, x: e.clientX, widths: this.measure(handle) });
+  }
+
+  protected resizeMove(e: PointerEvent) {
+    const d = this.tblResize();
+    if (!d || e.pointerId !== d.pointerId || e.clientX === d.x) return;
+    this.setWidth(d.i, d.widths, d.c, d.widths[d.c] + e.clientX - d.x);
+  }
+
+  protected resizeEnd() {
+    this.tblResize.set(null);
+  }
+
+  protected resizeKey(e: KeyboardEvent, i: number, c: number) {
+    if (this.readonly() || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    const widths = this.measure(e.currentTarget as HTMLElement);
+    this.setWidth(i, widths, c, widths[c] + (e.key === 'ArrowLeft' ? -16 : 16));
+  }
+
+  /** Vuelve a repartir el espacio entre las columnas. */
+  protected resetWidths(i: number) {
+    if (this.readonly()) return;
+    this.blocks.update((l) => l.map((b, k) => (k === i && b.widths ? { ...b, widths: undefined } : b)));
+  }
+
+  // Mover filas y columnas
+
+  protected tableMark(id: string, r: number, c: number): string | null {
+    const rz = this.tblResize();
+    if (rz) return rz.id === id && rz.c === c ? 'rz' : null;
+    const d = this.tblDrag();
+    if (!d || d.id !== id || !d.moved) return null;
+    const k = d.axis === 'row' ? r : c;
+    if (k === d.from) return 'src';
+    if (k !== d.to) return null;
+    if (d.axis === 'row') return d.to > d.from ? 'bottom' : 'top';
+    return d.to > d.from ? 'right' : 'left';
+  }
+
+  protected gripDown(e: PointerEvent, i: number, axis: 'row' | 'col', from: number) {
+    const b = this.blocks()[i];
+    if (this.readonly() || !b || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault(); // la celda no pierde el cursor y el dedo no desplaza la página
+    capture(e.currentTarget as HTMLElement, e.pointerId);
+    this.tblDrag.set({ id: b.id, i, axis, from, to: from, pointerId: e.pointerId, x: e.clientX, y: e.clientY, moved: false });
+  }
+
+  protected gripMove(e: PointerEvent) {
+    const d = this.tblDrag();
+    if (!d || e.pointerId !== d.pointerId) return;
+    const moved = d.moved || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4;
+    if (!moved) return;
+    const table = (e.currentTarget as HTMLElement).closest('table');
+    if (!table) return;
+    // Con la tabla más ancha que la pantalla, cerca de un borde se desplaza sola.
+    const scroller = table.parentElement as HTMLElement;
+    const view = scroller.getBoundingClientRect();
+    if (d.axis === 'col') {
+      if (e.clientX > view.right - 36) scroller.scrollLeft += 12;
+      else if (e.clientX < view.left + 36) scroller.scrollLeft -= 12;
+    }
+    const items = Array.from(table.querySelectorAll<HTMLElement>(d.axis === 'row' ? 'tbody > tr' : 'tbody > tr:first-child > td'));
+    const pos = d.axis === 'row' ? e.clientY : e.clientX;
+    let to = 0;
+    items.forEach((el, k) => {
+      const rect = el.getBoundingClientRect();
+      if (pos >= (d.axis === 'row' ? rect.top : rect.left)) to = k;
+    });
+    this.tblDrag.set({ ...d, to, moved });
+  }
+
+  protected gripUp(e: PointerEvent) {
+    const d = this.tblDrag();
+    if (!d || e.pointerId !== d.pointerId) return;
+    this.tblDrag.set(null);
+    if (d.moved) return this.moveInTable(d.i, d.axis, d.from, d.to);
+    // Un toque sin arrastrar deja el cursor en esa fila o columna: así la barra de abajo actúa sobre ella.
+    const f = this.tblFocus();
+    const here = f?.id === d.id ? f : null;
+    this.focusCell(d.id, d.axis === 'row' ? d.from : (here?.r ?? 0), d.axis === 'col' ? d.from : (here?.c ?? 0));
+  }
+
+  protected gripCancel() {
+    this.tblDrag.set(null);
+  }
+
+  protected gripKey(e: KeyboardEvent, i: number, axis: 'row' | 'col', from: number) {
+    const dir = e.key === (axis === 'row' ? 'ArrowUp' : 'ArrowLeft') ? -1 : e.key === (axis === 'row' ? 'ArrowDown' : 'ArrowRight') ? 1 : 0;
+    const b = this.blocks()[i];
+    if (!dir || this.readonly() || !b?.rows) return;
+    e.preventDefault();
+    const to = from + dir;
+    if (to < 0 || to >= (axis === 'row' ? b.rows.length : b.rows[0].length)) return;
+    this.moveInTable(i, axis, from, to);
+    this.app.tick();
+    const wrap = this.host.querySelector('.rt[data-id="' + CSS.escape(b.id) + '"]')?.closest('table');
+    wrap?.querySelector<HTMLElement>('[data-grip="' + axis + to + '"]')?.focus();
+  }
+
+  private moveInTable(i: number, axis: 'row' | 'col', from: number, to: number) {
+    this.blocks.update((l) =>
+      l.map((b, k) => {
+        if (k !== i || !b.rows) return b;
+        if (axis === 'row') return { ...b, rows: tableMoveRow(b.rows, from, to) };
+        return { ...b, rows: tableMoveCol(b.rows, from, to), widths: b.widths && moveItem(b.widths, from, to) };
+      }),
+    );
+  }
+
+  /** Mantiene un ancho por columna al agregar o quitar columnas. */
+  private setCols(i: number, at: number, add: boolean) {
+    this.blocks.update((l) =>
+      l.map((b, k) => {
+        if (k !== i || !b.rows) return b;
+        const rows = add ? tableAddCol(b.rows, at) : tableDelCol(b.rows, at);
+        if (rows === b.rows || !b.widths) return { ...b, rows };
+        const widths = add ? [...b.widths.slice(0, at), NEW_COL_WIDTH, ...b.widths.slice(at)] : b.widths.filter((_, j) => j !== at);
+        return { ...b, rows, widths };
+      }),
+    );
+  }
+
   protected tableAct(i: number, act: 'row+' | 'col+' | 'row-' | 'col-') {
     const f = this.tblFocus();
     const b = this.blocks()[i];
@@ -1181,13 +1389,13 @@ export class BlockEditor {
       this.setRows(i, (x) => tableAddRow(x, r + 1));
       this.focusCell(b.id, r + 1, c);
     } else if (act === 'col+') {
-      this.setRows(i, (x) => tableAddCol(x, c + 1));
+      this.setCols(i, c + 1, true);
       this.focusCell(b.id, r, c + 1);
     } else if (act === 'row-') {
       this.setRows(i, (x) => tableDelRow(x, r));
       this.focusCell(b.id, Math.max(0, Math.min(r, (b.rows?.length ?? 1) - 2)), c);
     } else {
-      this.setRows(i, (x) => tableDelCol(x, c));
+      this.setCols(i, c, false);
       this.focusCell(b.id, r, Math.max(0, Math.min(c, (b.rows?.[0]?.length ?? 1) - 2)));
     }
   }

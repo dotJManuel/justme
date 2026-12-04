@@ -23,6 +23,8 @@ export interface Block {
   done?: boolean;
   /** Solo en las tablas: filas de celdas (texto con formato en línea); la primera fila es el encabezado. */
   rows?: string[][];
+  /** Solo en las tablas: ancho en px de cada columna, si se cambió a mano. Sin él, las columnas se reparten el espacio. */
+  widths?: number[];
   /** Solo en las llamadas: el emoji. */
   icon?: string;
   /** Solo en las subpáginas: id de la nota hija. */
@@ -49,6 +51,10 @@ export const MAX_BLOCKS = 2000;
 export const MAX_TITLE = 200;
 export const MAX_ROWS = 30;
 export const MAX_COLS = 8;
+/** Límites del ancho de una columna (px) y el de una columna nueva en una tabla con anchos propios. */
+export const MIN_COL_WIDTH = 60;
+export const MAX_COL_WIDTH = 800;
+export const NEW_COL_WIDTH = 140;
 export const MAX_CELL = 2000;
 export const DEFAULT_CALLOUT_ICON = '💡';
 
@@ -170,6 +176,13 @@ function parseRows(raw: unknown): string[][] {
   return rows.length ? rows : emptyRows(2, 2);
 }
 
+export const clampWidth = (w: number): number => Math.round(Math.min(Math.max(w, MIN_COL_WIDTH), MAX_COL_WIDTH));
+
+/** Los anchos solo valen si hay uno por columna. */
+function parseWidths(raw: unknown, cols: number): number[] | undefined {
+  return Array.isArray(raw) && raw.length === cols && raw.every((w) => typeof w === 'number' && Number.isFinite(w)) ? (raw as number[]).map(clampWidth) : undefined;
+}
+
 /** Ruta de un archivo del almacenamiento: letras, números y . _ - / (sin «..»), no vacía. */
 const validPath = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200 && /^[\w\-./]+$/.test(v) && !v.includes('..');
 /** Dirección de una imagen externa: solo http o https. */
@@ -182,8 +195,11 @@ function build(id: string, type: BlockType, o: Record<string, unknown>): Block {
     case 'hr':
     case 'toc':
       return { id, type, text: '' };
-    case 'table':
-      return { id, type, text: '', rows: parseRows(o['rows']) };
+    case 'table': {
+      const rows = parseRows(o['rows']);
+      const widths = parseWidths(o['widths'], rows[0].length);
+      return widths ? { id, type, text: '', rows, widths } : { id, type, text: '', rows };
+    }
     case 'page':
       return { id, type, text: '', ref: String(o['ref']).slice(0, 64) };
     case 'image': {
@@ -374,6 +390,21 @@ export function tableDelRow(rows: string[][], r: number): string[][] {
 
 export function tableDelCol(rows: string[][], c: number): string[][] {
   return (rows[0]?.length ?? 0) <= 1 ? rows : rows.map((row) => row.filter((_, j) => j !== c));
+}
+
+/** Pasa el elemento del lugar `from` al lugar `to`; con lugares que no existen, deja la lista igual. */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const out = [...list];
+  out.splice(to, 0, ...out.splice(from, 1));
+  return out;
+}
+
+export const tableMoveRow = (rows: string[][], from: number, to: number): string[][] => moveItem(rows, from, to);
+
+export function tableMoveCol(rows: string[][], from: number, to: number): string[][] {
+  const cols = rows[0]?.length ?? 0;
+  return from === to || from < 0 || to < 0 || from >= cols || to >= cols ? rows : rows.map((row) => moveItem(row, from, to));
 }
 
 export const tableHasContent = (rows: string[][]): boolean => rows.some((r) => r.some((c) => plain(c).trim() !== ''));
