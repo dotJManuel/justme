@@ -3,6 +3,7 @@ import {
   Block,
   backspaceAtStart,
   codeText,
+  MAX_COLS,
   emptyRows,
   headings,
   parseBlocks,
@@ -28,9 +29,9 @@ describe('bloques nuevos: lectura y guardado', () => {
   it('una tabla se normaliza a un rectángulo, se limpia y se acota', () => {
     const out = parseBlocks([{ id: 't', type: 'table', rows: [['<b>a</b>', 'b<script>x</script>'], ['c']] }])[0];
     expect(out.rows).toEqual([['<b>a</b>', 'bx'], ['c', '']]);
-    const big = parseBlocks([{ id: 'g', type: 'table', rows: Array.from({ length: 50 }, () => Array(20).fill('x')) }])[0];
+    const big = parseBlocks([{ id: 'g', type: 'table', rows: Array.from({ length: 50 }, () => Array(40).fill('x')) }])[0];
     expect(big.rows).toHaveLength(30);
-    expect(big.rows![0]).toHaveLength(8);
+    expect(big.rows![0]).toHaveLength(MAX_COLS);
     expect(parseBlocks([{ id: 'v', type: 'table', rows: 'mal' }])[0].rows).toEqual(emptyRows(2, 2));
   });
 
@@ -93,7 +94,7 @@ describe('tablas', () => {
     expect(tableDelCol(t, 1)).toEqual([['a'], ['c']]);
     expect(tableDelRow([['x']], 0)).toEqual([['x']]);
     expect(tableDelCol([['x']], 0)).toEqual([['x']]);
-    expect(tableAddCol([Array(8).fill('')], 0)[0]).toHaveLength(8);
+    expect(tableAddCol([Array(MAX_COLS).fill('')], 0)[0]).toHaveLength(MAX_COLS);
     expect(tableAddRow(Array.from({ length: 30 }, () => ['']), 0)).toHaveLength(30);
   });
 

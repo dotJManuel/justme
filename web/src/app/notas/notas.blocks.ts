@@ -50,7 +50,7 @@ export const BLOCK_TYPES: readonly BlockType[] = ['p', 'h1', 'h2', 'ul', 'ol', '
 export const MAX_BLOCKS = 2000;
 export const MAX_TITLE = 200;
 export const MAX_ROWS = 30;
-export const MAX_COLS = 8;
+export const MAX_COLS = 30;
 /** Límites del ancho de una columna (px) y el de una columna nueva en una tabla con anchos propios. */
 export const MIN_COL_WIDTH = 60;
 export const MAX_COL_WIDTH = 800;

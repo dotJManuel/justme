@@ -50,3 +50,14 @@ h1, h2, h3, p { margin: 0; }
 }
 .rt a { color: var(--ac); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .rt a:hover { color: var(--ach); }
+
+/* Barras de desplazamiento delgadas, en toda la app. La barra se ve como una píldora sin riel. */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: var(--bd2); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { border-width: 1px; background-color: var(--tx3); }
+::-webkit-scrollbar-button { display: none; }
+/* Firefox no tiene los pseudoelementos de arriba. (Si se declara en Chrome, los anula.) */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--bd2) transparent; }
+}
