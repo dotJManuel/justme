@@ -75,6 +75,9 @@ function readWide(): string[] {
           <button type="button" class="tool widebtn" [class.on]="full()" [attr.aria-pressed]="full()" aria-label="Ancho completo" title="Ancho completo" (click)="toggleFull()"><app-icon name="widen" [size]="18" /></button>
           <button type="button" class="tool" aria-label="Copiar el texto del doc" (click)="copy()"><app-icon name="copy" [size]="18" /></button>
         }
+        @if (mode() === 'editing') {
+          <button type="button" class="tool del" aria-label="Mover a la papelera" title="Mover a la papelera" [disabled]="busy()" (click)="trash()"><app-icon name="trash" [size]="18" /></button>
+        }
       </div>
 
       @switch (mode()) {
@@ -163,6 +166,7 @@ function readWide(): string[] {
     .page { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 720px; margin: 0 auto; padding: var(--sp-3) var(--sp-4) var(--sp-7); }
     /* «Ancho completo», como en Notion: el doc ocupa todo el espacio. En celular ya lo ocupa, así que ahí no hay botón. */
     .page.full { max-width: none; }
+    .tool.del:hover:not(:disabled) { background: var(--rds); color: var(--rd); }
     .tool.widebtn.on { background: var(--acs); color: var(--ac); }
     @media (max-width: 767.98px) { .widebtn { display: none; } }
     /* En escritorio, el asa de los bloques vive en el margen izquierdo: se le deja lugar. */
@@ -642,6 +646,34 @@ export class NotaPage implements OnInit {
 
   protected focusFirst() {
     this.host.querySelector<HTMLElement>('app-block-editor .rt')?.focus();
+  }
+
+  /** Manda este doc (con sus subpáginas) a la papelera y vuelve al doc que lo contiene, o a la lista. */
+  protected async trash() {
+    const id = this.id;
+    if (this.busy() || !id || this.mode() !== 'editing') return;
+    this.busy.set(true);
+    const parent = this.notas.byId(id)?.parentId;
+    try {
+      // Primero se guarda lo pendiente, para que al restaurarlo vuelva tal como se veía.
+      await this.flush();
+      while (this.inflight) await this.inflight;
+      await this.notas.trashNote(id);
+      // Ya no hay nada que guardar ni bloqueo que soltar.
+      clearTimeout(this.saveTimer);
+      clearInterval(this.heartbeat);
+      this.mode.set('loading');
+      this.toasts.show({
+        message: 'Enviado a la papelera',
+        actionLabel: 'Deshacer',
+        onAction: () => void this.notas.restore(id).catch(() => this.toasts.error('No se pudo restaurar. Revisa tu conexión e intenta de nuevo.')),
+      });
+      await this.router.navigate(parent ? ['/notas', parent] : ['/notas']);
+    } catch {
+      this.toasts.error('No se pudo mover a la papelera. Revisa tu conexión e intenta de nuevo.');
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected toggleFull() {
