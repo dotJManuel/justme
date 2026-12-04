@@ -27,6 +27,17 @@ const RETRY_MS = 5_000;
 const POLL_MS = 8_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const WIDE_KEY = 'justme.notas.ancho';
+
+function readWide(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(WIDE_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Una nota abierta. Mientras esta pestaña tiene el bloqueo, lo que se escribe se guarda solo; si otra pestaña o
  * dispositivo la está editando, aquí se ve (y se refresca) pero no se puede escribir hasta tomar la edición.
@@ -35,7 +46,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   selector: 'app-nota-page',
   imports: [BlockEditor, Button, EmojiPicker, EmptyState, ErrorState, Icon, RouterLink, Skeleton],
   template: `
-    <div class="page">
+    <div class="page" [class.full]="full()">
       <div class="bar">
         <a class="back" [routerLink]="backLink()" [attr.aria-label]="crumbs().length ? 'Volver a la página anterior' : 'Volver a Docs'"><app-icon name="chevron-left" [size]="22" /></a>
         <button type="button" class="tool treebtn" aria-label="Abrir el árbol de docs" (click)="nav.drawerOpen.set(true)"><app-icon name="menu" [size]="18" /></button>
@@ -61,6 +72,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
           </span>
         }
         @if (mode() === 'editing' || mode() === 'locked' || mode() === 'lost') {
+          <button type="button" class="tool widebtn" [class.on]="full()" [attr.aria-pressed]="full()" aria-label="Ancho completo" title="Ancho completo" (click)="toggleFull()"><app-icon name="widen" [size]="18" /></button>
           <button type="button" class="tool" aria-label="Copiar el texto del doc" (click)="copy()"><app-icon name="copy" [size]="18" /></button>
         }
       </div>
@@ -149,6 +161,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   styles: `
     :host { display: block; }
     .page { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 720px; margin: 0 auto; padding: var(--sp-3) var(--sp-4) var(--sp-7); }
+    /* «Ancho completo», como en Notion: el doc ocupa todo el espacio. En celular ya lo ocupa, así que ahí no hay botón. */
+    .page.full { max-width: none; }
+    .tool.widebtn.on { background: var(--acs); color: var(--ac); }
+    @media (max-width: 767.98px) { .widebtn { display: none; } }
     /* En escritorio, el asa de los bloques vive en el margen izquierdo: se le deja lugar. */
     @media (min-width: 1024px) { .page { padding-left: 44px; } }
     .bar { display: flex; align-items: center; gap: 4px; min-height: var(--touch); }
@@ -223,6 +239,9 @@ export class NotaPage implements OnInit {
   /** El emoji de la nota (vacío si no tiene). */
   protected readonly icon = signal('');
   protected readonly iconOpen = signal(false);
+  /** Docs que se ven a todo lo ancho; se recuerda en este dispositivo. */
+  private readonly wideDocs = signal(readWide());
+  protected readonly full = computed(() => this.wideDocs().includes(this.noteId()));
   /** Id de la nota abierta (para el editor y las migas de pan). */
   protected readonly noteId = signal('');
   /** Las notas que contienen a esta (si es una subpágina), de la más alta a la más cercana. */
@@ -623,6 +642,18 @@ export class NotaPage implements OnInit {
 
   protected focusFirst() {
     this.host.querySelector<HTMLElement>('app-block-editor .rt')?.focus();
+  }
+
+  protected toggleFull() {
+    const id = this.noteId();
+    this.wideDocs.update((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+    try {
+      localStorage.setItem(WIDE_KEY, JSON.stringify(this.wideDocs()));
+    } catch {
+      /* se recuerda solo mientras dure la sesión */
+    }
+    // El título se vuelve a medir con el ancho nuevo.
+    requestAnimationFrame(this.fitTitle);
   }
 
   protected async copy() {

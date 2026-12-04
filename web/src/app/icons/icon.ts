@@ -60,6 +60,7 @@ const PATHS = {
   rowminus: 'M3 5h18v6H3zM8.5 17.5h7',
   colplus: 'M5 3v18h6V3zM14 12h7M17.5 8.5v7',
   colminus: 'M5 3v18h6V3zM14 12h7',
+  widen: 'M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3',
   sidebar: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 5v14',
 } as const;
 
