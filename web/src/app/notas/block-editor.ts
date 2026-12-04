@@ -60,6 +60,7 @@ import {
 } from './notas.blocks';
 import { ImageError, prepareImage } from './notas.images';
 import { Sortable } from './notas.sortable';
+import { Bleed } from './notas.bleed';
 import { NotasService } from './notas.service';
 
 /** El arrastre sigue aunque el puntero salga del asa. */
@@ -201,7 +202,7 @@ const markOf = (e: KeyboardEvent): Mark | null => {
  */
 @Component({
   selector: 'app-block-editor',
-  imports: [BottomSheet, Button, ConfirmDialog, EmojiPicker, Icon, Input, RouterLink, Rich, Sortable],
+  imports: [Bleed, BottomSheet, Button, ConfirmDialog, EmojiPicker, Icon, Input, RouterLink, Rich, Sortable],
   template: `
     <div class="blocks" [appSortable]="blockIds()" (reordered)="onReorder($event)">
     @for (b of blocks(); track b.id; let i = $index) {
@@ -256,7 +257,7 @@ const markOf = (e: KeyboardEvent): Mark | null => {
           }
           @case ('table') {
             <div class="tblw" [class.edit]="!readonly()" (focusin)="onTableFocus(b.id, $event)" (focusout)="onTableBlur($event)">
-              <div class="scroll">
+              <div class="scroll" [appBleed]="tableNeed(b)">
                 <table [style.width.px]="tableWidth(b)" [style.min-width.px]="b.widths ? null : (b.rows?.[0]?.length ?? 1) * 110">
                   <colgroup>
                     @for (cell of b.rows?.[0]; track $index; let c = $index) {
@@ -453,6 +454,8 @@ const markOf = (e: KeyboardEvent): Mark | null => {
     /* Asa para mover un bloque. En escritorio vive en el margen izquierdo y aparece al pasar el puntero; en pantallas angostas
        (sin margen) va a la derecha de cada bloque. */
     .blocks { position: relative; }
+    /* Una tabla que rebasa la columna por la izquierda se lleva consigo el asa del bloque. */
+    @media (min-width: 1024px) { .t-table > .drag { left: calc(-28px - var(--bleed, 0px)); } }
     .drag {
       position: absolute; left: -28px; top: 4px; display: grid; place-items: center; width: 24px; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 6px;
       background: none; color: var(--tx3); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; opacity: 0;
@@ -1238,6 +1241,11 @@ export class BlockEditor {
 
   protected tableWidth(b: Block): number | null {
     return b.widths ? b.widths.reduce((s, w) => s + w, 0) : null;
+  }
+
+  /** Lo que mide como mínimo la tabla (si no cabe en la columna del texto, la rebasa). */
+  protected tableNeed(b: Block): number {
+    return this.tableWidth(b) ?? (b.rows?.[0]?.length ?? 1) * 110;
   }
 
   /** Los anchos tal como se ven ahora (para partir de ahí aunque la tabla aún no tenga anchos propios). */
