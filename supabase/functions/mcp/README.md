@@ -84,8 +84,8 @@ al llegar al 7, cualquier conexión con el token antiguo deja de funcionar.
    | App | Redirect URI | Tipo |
    |---|---|---|
    | Claude Code | `http://localhost:8765/callback` | Public |
-   | Claude (web) | `https://claude.ai/api/mcp/auth_callback` | Confidential |
-   | Gemini | la que da *Copy redirect URI* | Confidential |
+   | Claude (web) | `https://claude.ai/api/mcp/auth_callback` | Confidential, `client_secret_post` |
+   | Gemini | la que da *Copy redirect URI* | Confidential, `client_secret_post` |
 
 7. **Secretos y función** (PowerShell; la contraseña no queda en el historial):
 
@@ -121,7 +121,8 @@ al llegar al 7, cualquier conexión con el token antiguo deja de funcionar.
    ```
 
    En claude.ai y Gemini: agregar el conector con la misma URL y el Client ID y secreto de cada cliente (en claude.ai,
-   en las opciones avanzadas). Si una app falla al pedir el token, cambiar su cliente a `client_secret_post`.
+   en las opciones avanzadas). El cliente de claude.ai debe usar `client_secret_post` (envía así el secreto). Si otra app
+   falla al pedir el token, revisar ese método en su cliente.
 
 9. **Retirar el token antiguo:** `npx supabase secrets unset MCP_TOKEN --project-ref TU-PROYECTO`.
 
