@@ -1,7 +1,7 @@
 // Autorización del MCP como "resource server" OAuth (especificación MCP, sección Authorization).
 // Solo entra un token firmado por Supabase Auth, emitido para este MCP (`aud`), vigente, de la persona dueña y de una
 // app que esté en la lista. 401 = token ausente o inválido; 403 = token válido pero sin permiso.
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
 
 export interface AuthConfig {
   /** Dirección pública de la función: https://ID.supabase.co/functions/v1/mcp. Es también el `aud` exigido. */
@@ -62,7 +62,16 @@ export function createGate(cfg: AuthConfig) {
       });
       sub = payload.sub;
       clientId = payload.client_id;
-    } catch {
+    } catch (e) {
+      // Al registro va el motivo y el algoritmo, nunca el token.
+      let alg: string | undefined;
+      try {
+        alg = decodeProtectedHeader(token).alg;
+      } catch {
+        alg = 'ilegible';
+      }
+      const { code, claim } = e as { code?: string; claim?: string };
+      console.warn('Token rechazado:', code ?? (e as Error).name, claim ?? '', 'alg:', alg);
       return json(401, { error: 'Token no válido' }, challenge('error="invalid_token", '));
     }
 

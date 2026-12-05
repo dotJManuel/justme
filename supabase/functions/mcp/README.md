@@ -104,14 +104,20 @@ al llegar al 7, cualquier conexión con el token antiguo deja de funcionar.
    `--no-verify-jwt` porque la función revisa el token ella misma. Para una app de solo lectura, pon su ID en
    `MCP_READ_ONLY_CLIENT_IDS` y no en `MCP_CLIENT_IDS`.
 
-8. **Conectar.** En Claude Code (luego `/mcp` para autorizar):
+8. **Conectar.** En Claude Code, desde PowerShell. Claude Code no encuentra solo los datos de autorización de
+   Supabase (los busca en la raíz del dominio y acaba en `/authorize`), así que hay que dárselos con
+   `authServerMetadataUrl`. Cambia `ID-DE-CLAUDE-CODE` y `TU-PROYECTO` (dos veces):
 
    ```powershell
    claude mcp remove justme --scope user
    ```
 
    ```powershell
-   claude mcp add --transport http --scope user --client-id ID-DE-CLAUDE-CODE --callback-port 8765 justme https://TU-PROYECTO.supabase.co/functions/v1/mcp
+   claude --% mcp add-json --scope user justme "{\"type\":\"http\",\"url\":\"https://TU-PROYECTO.supabase.co/functions/v1/mcp\",\"oauth\":{\"clientId\":\"ID-DE-CLAUDE-CODE\",\"callbackPort\":8765,\"authServerMetadataUrl\":\"https://TU-PROYECTO.supabase.co/.well-known/oauth-authorization-server/auth/v1\"}}"
+   ```
+
+   ```powershell
+   claude mcp login justme
    ```
 
    En claude.ai y Gemini: agregar el conector con la misma URL y el Client ID y secreto de cada cliente (en claude.ai,

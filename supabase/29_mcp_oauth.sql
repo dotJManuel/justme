@@ -21,6 +21,12 @@ create table if not exists private.mcp_config (
   check (owner_id <> agent_id)
 );
 
+-- Con RLS (Supabase puede activarlo al crear tablas) y solo el hook puede leerla. Sin esta política el hook no ve la
+-- fila y los tokens salen sin el `aud` del MCP.
+alter table private.mcp_config enable row level security;
+drop policy if exists "el hook lee la configuración" on private.mcp_config;
+create policy "el hook lee la configuración" on private.mcp_config for select to supabase_auth_admin using (true);
+
 do $$
 begin
   if not exists (select 1 from pg_roles where rolname = 'mcp_client') then
