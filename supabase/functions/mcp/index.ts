@@ -1,24 +1,35 @@
-// MCP de JustMe (Streamable HTTP). Uso personal: lo protege un token y todo se hace a nombre de un solo usuario.
-// Respuestas: 401 = token incorrecto o función sin configurar.
+// MCP de JustMe (Streamable HTTP). Uso personal: todo se hace a nombre de una sola persona.
+// Quién puede entrar: auth.ts. Con qué permisos toca la base: db.ts.
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { createClient } from '@supabase/supabase-js';
+import { createGate } from './auth.ts';
+import { createAgentDb } from './db.ts';
 import { createServer } from './server.ts';
 
-const TOKEN = Deno.env.get('MCP_TOKEN');
-const USER_ID = Deno.env.get('MCP_USER_ID') ?? Deno.env.get('INGEST_USER_ID');
-const TIME_ZONE = Deno.env.get('MCP_TIME_ZONE') ?? 'America/Mexico_City';
-const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+const env = (name: string) => Deno.env.get(name) ?? '';
+const list = (name: string) => env(name).split(',').map((v) => v.trim()).filter(Boolean);
+
+const SUPABASE_URL = env('SUPABASE_URL');
+const USER_ID = env('MCP_USER_ID');
+const TIME_ZONE = env('MCP_TIME_ZONE') || 'America/Mexico_City';
+
+const gate = createGate({
+  resource: `${SUPABASE_URL}/functions/v1/mcp`,
+  issuer: `${SUPABASE_URL}/auth/v1`,
+  ownerId: USER_ID,
+  clients: list('MCP_CLIENT_IDS'),
+  readOnlyClients: list('MCP_READ_ONLY_CLIENT_IDS'),
+  origins: list('MCP_ALLOWED_ORIGINS'),
+});
+const db = createAgentDb(SUPABASE_URL, env('SUPABASE_ANON_KEY'), env('MCP_AGENT_EMAIL'), env('MCP_AGENT_PASSWORD'));
 
 // Un servidor nuevo por petición: no se guarda nada entre llamadas.
-const mcp = createMcpHandler(() => createServer({ db, userId: USER_ID!, timeZone: TIME_ZONE }));
+const server = (readOnly: boolean) =>
+  createMcpHandler(() => createServer({ db, userId: USER_ID, timeZone: TIME_ZONE }, readOnly));
+const full = server(false);
+const restricted = server(true);
 
-Deno.serve((req) => {
-  // Sin token de al menos 32 caracteres la función no atiende a nadie.
-  if (!USER_ID || !TOKEN || TOKEN.length < 32 || req.headers.get('authorization') !== `Bearer ${TOKEN}`) {
-    return new Response(JSON.stringify({ error: 'No autorizado' }), {
-      status: 401,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  return mcp.fetch(req);
+Deno.serve(async (req) => {
+  const access = await gate(req);
+  if (access instanceof Response) return access;
+  return (access.readOnly ? restricted : full).fetch(req);
 });

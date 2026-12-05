@@ -57,6 +57,6 @@ export class App {
   /** La barra superior de móvil va en las pantallas principales; no en Perfil ni dentro de una nota (que traen la suya). */
   protected readonly showTop = computed(() => {
     const path = this.url().split(/[?#]/)[0];
-    return !path.startsWith('/perfil') && !path.startsWith('/login') && !/^\/notas\/[^/]+/.test(path);
+    return !path.startsWith('/perfil') && !path.startsWith('/login') && !path.startsWith('/oauth') && !/^\/notas\/[^/]+/.test(path);
   });
 }

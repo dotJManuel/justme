@@ -2,6 +2,7 @@
   "imports": {
     "@modelcontextprotocol/server": "npm:@modelcontextprotocol/server@2.4.0",
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2",
+    "jose": "npm:jose@^6.0.0",
     "zod": "npm:zod@^4.4.0"
   }
 }

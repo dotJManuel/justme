@@ -1,5 +1,5 @@
 import { Component, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../auth.service';
 import { Icon } from '../icons/icon';
 import { Button } from '../ui/button';
@@ -15,6 +15,7 @@ import { Logo } from '../ui/logo';
 export class Login {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   protected readonly email = signal('');
   protected readonly password = signal('');
@@ -44,7 +45,9 @@ export class Login {
         const error = await this.auth.signIn(this.email(), this.password());
         if (error) return this.error.set(error);
       }
-      await this.router.navigate(['/']);
+      // Solo se regresa a la pantalla de autorización; cualquier otra dirección se ignora.
+      const back = this.route.snapshot.queryParamMap.get('returnUrl');
+      await this.router.navigateByUrl(back?.startsWith('/oauth/consent?') ? back : '/');
     } finally {
       this.busy.set(false);
     }

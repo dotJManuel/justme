@@ -1,5 +1,5 @@
-// Lo que comparten las herramientas. Se usa la llave service_role, que se salta las reglas por usuario (RLS):
-// TODA consulta debe filtrar por `userId` (usa `mine`), y el usuario nunca llega como parámetro de una herramienta.
+// Lo que comparten las herramientas. La base ya solo deja ver lo de la persona dueña; aun así, toda consulta filtra
+// por `userId` (usa `mine`), y el usuario nunca llega como parámetro de una herramienta.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { dateKey, wallClock } from './logic.ts';

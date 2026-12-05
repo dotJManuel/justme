@@ -34,64 +34,100 @@ tarjetas.
 
 | Archivo | Contenido |
 |---|---|
-| `index.ts` | Entrada y revisión del token |
-| `server.ts` | Arma el servidor |
+| `index.ts` | Entrada y configuración |
+| `auth.ts` | Quién puede entrar (OAuth) |
+| `db.ts` | Con qué cuenta se entra a la base |
+| `server.ts` | Arma el servidor (completo o de solo lectura) |
 | `tools/` | Una parte por tema: `missions.ts`, `docs.ts`, `finances.ts` |
 | `shared.ts` | Utilidades de las herramientas |
 | `logic.ts` | Copia de cálculos de `web/src/app` (racha y cortes) |
 | `markdown.ts` | Markdown a bloques de un doc |
+| `../../29_mcp_oauth.sql` | Roles, permisos y hook de los tokens |
 
 Los nombres (archivos, herramientas, parámetros y respuestas) van en inglés; las descripciones y mensajes, en español.
 
+## Seguridad
+
+- **Entrada:** solo OAuth 2.1 con PKCE (Supabase Auth). La función comprueba firma, emisor, vencimiento, que el token
+  sea para este MCP (`aud`), que sea de la persona dueña y que la app esté en la lista.
+- **El token de la app conectada no sirve para nada más:** su rol de base de datos no tiene permisos.
+- **La función no usa `service_role`:** entra con la cuenta "agente", que solo puede lo que usan las herramientas y solo
+  sobre tus datos. No puede borrar docs para siempre ni tocar tarjetas o personas.
+- **Solo lectura:** una app en `MCP_READ_ONLY_CLIENT_IDS` no ve las herramientas que cambian algo.
+
+Límites de Supabase Auth (beta): no hay *scopes* propios (los permisos van por app), no manda el parámetro `iss` al
+autorizar (RFC 9207) y quitar el acceso a una app tarda hasta 1 hora en los tokens ya emitidos (quitarla de la lista de
+la función es inmediato). El token de la app aún puede leer tu correo y perfil en `/auth/v1/user`.
+
 ## Publicarlo
 
-Comandos de PowerShell, desde la carpeta `justme`. `TU-PROYECTO` es el id de tu proyecto (`https://ID.supabase.co`) y
-`TU-UID` la columna *UID* de tu cuenta en Authentication > Users.
+Desde la carpeta `justme`. `TU-PROYECTO` es el id de tu proyecto (`https://ID.supabase.co`). Haz los pasos en orden:
+al llegar al 7, cualquier conexión con el token antiguo deja de funcionar.
 
-Para **actualizar** una función ya publicada basta el paso 4.
+1. **SQL:** correr `supabase/29_mcp_oauth.sql` en SQL Editor.
+2. **Cuenta del agente:** Authentication > Users > Add user, con un correo que no uses para entrar (por ejemplo
+   `mcp-agente@tu-dominio`), una contraseña larga al azar y *Auto confirm*. Guarda la contraseña en tu gestor.
+3. **Configuración** (SQL Editor), con tu UID, el UID del agente y tu proyecto:
 
-1. Entrar a tu cuenta de Supabase:
-
-   ```powershell
-   npx supabase login
+   ```sql
+   insert into private.mcp_config (owner_id, agent_id, resource_url)
+   values ('TU-UID', 'UID-DEL-AGENTE', 'https://TU-PROYECTO.supabase.co/functions/v1/mcp');
    ```
 
-2. Crear un token y copiarlo al portapapeles. Guárdalo en tu gestor de contraseñas:
+4. **Hook:** Authentication > Hooks > Customize Access Token (JWT) Claims, tipo Postgres, función
+   `public.mcp_access_token_hook`. Enseguida cierra sesión en JustMe y vuelve a entrar; si falla, desactiva el hook.
+5. **App web:** publicarla (trae `/oauth/consent`). En Authentication > URL Configuration, *Site URL* debe ser su
+   dirección.
+6. **Servidor OAuth:** Authentication > OAuth Server: activar, *Authorization Path* `/oauth/consent`, registro dinámico
+   apagado. En OAuth Apps, crear un cliente por cada app y anotar su Client ID:
+
+   | App | Redirect URI | Tipo |
+   |---|---|---|
+   | Claude Code | `http://localhost:8765/callback` | Public |
+   | Claude (web) | `https://claude.ai/api/mcp/auth_callback` | Confidential |
+   | Gemini | la que da *Copy redirect URI* | Confidential |
+
+7. **Secretos y función** (PowerShell; la contraseña no queda en el historial):
 
    ```powershell
-   $t = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'); Set-Clipboard $t
+   $p = Read-Host "Contraseña del agente"
    ```
-
-3. Guardar los secretos (en la misma ventana, para que `$t` siga existiendo):
 
    ```powershell
-   npx supabase secrets set MCP_TOKEN=$t MCP_USER_ID=TU-UID --project-ref TU-PROYECTO
+   npx supabase secrets set MCP_AGENT_EMAIL=CORREO-DEL-AGENTE "MCP_AGENT_PASSWORD=$p" MCP_USER_ID=TU-UID "MCP_CLIENT_IDS=ID1,ID2" --project-ref TU-PROYECTO
    ```
-
-4. Desplegar. `--no-verify-jwt` porque no se entra con sesión de la app; la protege el token:
 
    ```powershell
    npx supabase functions deploy mcp --no-verify-jwt --use-api --project-ref TU-PROYECTO
    ```
 
-5. Conectarlo a Claude Code:
+   `--no-verify-jwt` porque la función revisa el token ella misma. Para una app de solo lectura, pon su ID en
+   `MCP_READ_ONLY_CLIENT_IDS` y no en `MCP_CLIENT_IDS`.
+
+8. **Conectar.** En Claude Code (luego `/mcp` para autorizar):
 
    ```powershell
-   claude mcp add --transport http --scope user justme https://TU-PROYECTO.supabase.co/functions/v1/mcp --header "Authorization: Bearer $t"
+   claude mcp remove justme --scope user
    ```
 
-En los chats de Claude se agrega como conector personalizado en <https://claude.ai/customize/connectors>, con la misma
-dirección y el encabezado `authorization: Bearer TU-TOKEN`.
+   ```powershell
+   claude mcp add --transport http --scope user --client-id ID-DE-CLAUDE-CODE --callback-port 8765 justme https://TU-PROYECTO.supabase.co/functions/v1/mcp
+   ```
 
-La zona horaria que decide cuál es "hoy" es `America/Mexico_City`; se cambia con el secreto `MCP_TIME_ZONE`.
+   En claude.ai y Gemini: agregar el conector con la misma URL y el Client ID y secreto de cada cliente (en claude.ai,
+   en las opciones avanzadas). Si una app falla al pedir el token, cambiar su cliente a `client_secret_post`.
+
+9. **Retirar el token antiguo:** `npx supabase secrets unset MCP_TOKEN --project-ref TU-PROYECTO`.
+
+Para actualizar después basta el comando `functions deploy`. La zona horaria que decide cuál es "hoy" es
+`America/Mexico_City`; se cambia con el secreto `MCP_TIME_ZONE`.
 
 ## Cuidados
 
-- El token permite leer y cambiar tus misiones, docs y finanzas. Si se filtra, cámbialo (pasos 2, 3 y 5, y vuelve a
-  agregar el conector).
-- La función usa la llave `service_role`, que se salta RLS: cada consulta nueva debe filtrar por tu usuario.
+- Una app autorizada puede leer y cambiar tus misiones, docs y finanzas. Autoriza solo las que reconozcas.
+- Una herramienta que use una tabla u operación nueva necesita también su permiso en la base (`29_mcp_oauth.sql`).
 - Si tienes la app abierta mientras cambias algo desde el asistente, **recárgala**: no se entera sola, y al marcar una
   misión guarda el día completo, así que borraría una marca hecha por fuera.
 - Editar un doc no tiene deshacer. No se puede editar uno que está abierto en el editor.
 - Si cambian en la app las reglas de racha, cortes, reparto de pagos o la forma de los bloques, cámbialas también aquí.
-- Para otros usuarios hace falta OAuth; esta versión no lo tiene.
+- Es de una sola persona (`MCP_USER_ID` y `private.mcp_config` deben coincidir).

@@ -3,10 +3,16 @@ import { Routes } from '@angular/router';
 import { authGuard, guestGuard } from './auth.guard';
 import { HoyPage } from './hoy/hoy-page';
 import { Login } from './login/login';
+import { consentGuard } from './oauth/consent.guard';
 
 export const routes: Routes = [
   { path: 'login', component: Login, canActivate: [guestGuard] },
   { path: 'admin', redirectTo: 'perfil/misiones' },
+  {
+    path: 'oauth/consent',
+    canActivate: [consentGuard],
+    loadComponent: () => import('./oauth/consent-page').then((m) => m.ConsentPage),
+  },
   {
     path: 'perfil',
     canActivate: [authGuard],
