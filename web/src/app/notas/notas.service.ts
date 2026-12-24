@@ -25,6 +25,8 @@ export interface Note {
   lockUntil: string | null;
   /** ISO de cuando se mandó a la papelera; null si no está en ella. */
   deletedAt?: string | null;
+  /** «Bloquear edición»: se lee pero no se cambia hasta desbloquearlo. */
+  pageLocked?: boolean;
 }
 
 /** Resultado de tomar o usar el bloqueo de edición. */
@@ -43,9 +45,10 @@ interface NoteRow {
   lock_holder: string | null;
   lock_until: string | null;
   deleted_at: string | null;
+  page_locked?: boolean;
 }
 
-const COLS = 'id, title, content, updated_at, created_at, sort_order, pin_order, icon, parent_id, lock_holder, lock_until, deleted_at';
+const COLS = '*';
 
 /** Almacenamiento privado de las imágenes (ver supabase/26_notas_imagenes_y_arreglo.sql). */
 const BUCKET = 'note-images';
@@ -76,6 +79,7 @@ const toNote = (r: NoteRow): Note => ({
   lockHolder: r.lock_holder,
   lockUntil: r.lock_until,
   deletedAt: r.deleted_at,
+  pageLocked: r.page_locked === true,
 });
 
 /** Días que un doc se queda en la papelera antes de borrarse solo. */
@@ -139,6 +143,12 @@ export class NotasService {
     const note = toNote(data as NoteRow);
     this.notes.update((l) => [note, ...l]);
     return note;
+  }
+
+  /** Bloquea o desbloquea la edición de un doc (se hace cumplir en la base de datos). */
+  async setPageLocked(id: string, value: boolean): Promise<void> {
+    if ((await this.rpc('note_set_locked', { p_id: id, p_locked: value })) === 'missing') throw new Error('missing');
+    this.notes.update((l) => l.map((n) => (n.id === id ? { ...n, pageLocked: value } : n)));
   }
 
   /** Manda un doc (y sus subpáginas) a la papelera; se puede restaurar. */

@@ -138,7 +138,9 @@ function readSort(): SortMode {
               @if (n.parentId) {
                 <span class="mi" [attr.aria-label]="'En ' + parentName(n)"><app-icon name="folder" [size]="13" [stroke]="2" />{{ parentName(n) }}</span>
               }
-              @if (notas.lockedByOther(n)) {
+              @if (n.pageLocked) {
+                <app-icon name="lock" [size]="13" [stroke]="2" aria-label="Edición bloqueada" />
+              } @else if (notas.lockedByOther(n)) {
                 <app-icon name="lock" [size]="13" [stroke]="2" aria-label="Se está editando en otro lugar" />
               }
             </span>

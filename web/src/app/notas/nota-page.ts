@@ -19,7 +19,8 @@ import { HEARTBEAT_MS, Note, NotasService } from './notas.service';
  * - lost: se tenía el bloqueo, otra sesión lo tomó y quedaron cambios sin guardar (se conservan en pantalla).
  * - missing / error: la nota ya no existe / no se pudo cargar.
  */
-type Mode = 'loading' | 'editing' | 'locked' | 'lost' | 'missing' | 'error';
+/** `frozen`: el doc tiene «Bloquear edición»; `locked`: lo está editando otra sesión. */
+type Mode = 'loading' | 'editing' | 'locked' | 'frozen' | 'lost' | 'missing' | 'error';
 type SaveState = 'saved' | 'dirty' | 'saving' | 'failed';
 
 const SAVE_DELAY_MS = 800;
@@ -71,7 +72,14 @@ function readWide(): string[] {
             }
           </span>
         }
-        @if (mode() === 'editing' || mode() === 'locked' || mode() === 'lost') {
+        @if (mode() === 'editing' || mode() === 'frozen') {
+          <button
+            type="button" class="tool lockbtn" [class.on]="mode() === 'frozen'" [attr.aria-pressed]="mode() === 'frozen'" [disabled]="busy()"
+            [attr.aria-label]="mode() === 'frozen' ? 'Desbloquear edición' : 'Bloquear edición'" [title]="mode() === 'frozen' ? 'Desbloquear edición' : 'Bloquear edición'"
+            (click)="toggleLock()"
+          ><app-icon [name]="mode() === 'frozen' ? 'lock' : 'unlock'" [size]="18" /></button>
+        }
+        @if (mode() === 'editing' || mode() === 'locked' || mode() === 'frozen' || mode() === 'lost') {
           <button type="button" class="tool widebtn" [class.on]="full()" [attr.aria-pressed]="full()" aria-label="Ancho completo" title="Ancho completo" (click)="toggleFull()"><app-icon name="widen" [size]="18" /></button>
           <button type="button" class="tool" aria-label="Copiar el texto del doc" (click)="copy()"><app-icon name="copy" [size]="18" /></button>
         }
@@ -167,7 +175,7 @@ function readWide(): string[] {
     /* «Ancho completo», como en Notion: el doc ocupa todo el espacio. En celular ya lo ocupa, así que ahí no hay botón. */
     .page.full { max-width: none; }
     .tool.del:hover:not(:disabled) { background: var(--rds); color: var(--rd); }
-    .tool.widebtn.on { background: var(--acs); color: var(--ac); }
+    .tool.widebtn.on, .tool.lockbtn.on { background: var(--acs); color: var(--ac); }
     @media (max-width: 767.98px) { .widebtn { display: none; } }
     /* En escritorio, el asa de los bloques vive en el margen izquierdo: se le deja lugar. */
     @media (min-width: 1024px) { .page { padding-left: 44px; } }
@@ -391,6 +399,7 @@ export class NotaPage implements OnInit {
         return;
       }
       this.load(note);
+      if (note.pageLocked) return this.startFrozen();
       const lock = await this.notas.acquire(id);
       if (this.destroyed) {
         if (lock === 'ok') void this.notas.release(id);
@@ -417,11 +426,14 @@ export class NotaPage implements OnInit {
         const n = await this.notas.fetchOne(this.id);
         if (n) this.remote.set(n);
         this.toasts.show({ message: 'Otra sesión la acaba de tomar' });
+        // Recién desbloqueado y otra sesión llegó antes: se queda leyendo lo que ella escribe.
+        if (this.mode() === 'frozen' && !n?.pageLocked) this.startLocked();
         return;
       }
       const fresh = await this.notas.fetchOne(this.id);
       if (!fresh) return void this.mode.set('missing');
       this.load(fresh);
+      if (fresh.pageLocked) return this.startFrozen();
       this.startEditing(false);
     } catch {
       this.toasts.error('No se pudo tomar la edición. Intenta de nuevo.');
@@ -437,7 +449,8 @@ export class NotaPage implements OnInit {
       const fresh = await this.notas.fetchOne(this.id);
       if (!fresh) return void this.mode.set('missing');
       this.load(fresh);
-      this.startLocked();
+      if (fresh.pageLocked) this.startFrozen();
+      else this.startLocked();
     } catch {
       this.toasts.error('No se pudo cargar el doc. Intenta de nuevo.');
     } finally {
@@ -471,6 +484,44 @@ export class NotaPage implements OnInit {
     this.poll = setInterval(() => void this.refresh(), POLL_MS);
   }
 
+  /** «Bloquear edición»: solo lectura, sin tomar el turno de edición; se mira si lo desbloquean en otro lado. */
+  private startFrozen() {
+    clearInterval(this.heartbeat);
+    clearTimeout(this.saveTimer);
+    this.released = false;
+    this.saveState.set('saved');
+    this.mode.set('frozen');
+    this.stopPoll();
+    this.poll = setInterval(() => void this.refresh(), POLL_MS);
+  }
+
+  protected async toggleLock() {
+    const id = this.id;
+    if (this.busy() || !id) return;
+    const unlock = this.mode() === 'frozen';
+    if (!unlock && this.mode() !== 'editing') return;
+    this.busy.set(true);
+    try {
+      if (unlock) {
+        await this.notas.setPageLocked(id, false);
+        this.busy.set(false);
+        await this.takeEdit(false);
+        return;
+      }
+      // Primero se guarda lo pendiente: una vez bloqueado ya no entra ningún cambio.
+      await this.flush();
+      while (this.inflight) await this.inflight;
+      if (!sameContent(this.current(), this.saved)) throw new Error('unsaved');
+      await this.notas.setPageLocked(id, true);
+      this.startFrozen();
+      void this.notas.release(id).catch(() => undefined);
+    } catch {
+      this.toasts.error(unlock ? 'No se pudo desbloquear. Revisa tu conexión e intenta de nuevo.' : 'No se pudo bloquear. Revisa tu conexión e intenta de nuevo.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   /** Sin el bloqueo y con cambios sin guardar: se conservan en pantalla para poder copiarlos. */
   private lose() {
     clearInterval(this.heartbeat);
@@ -485,13 +536,17 @@ export class NotaPage implements OnInit {
 
   /** Mientras se lee, se trae lo que la otra pestaña va guardando. */
   private async refresh() {
-    if (this.mode() !== 'locked' || document.visibilityState === 'hidden') return;
+    const mode = this.mode();
+    if ((mode !== 'locked' && mode !== 'frozen') || document.visibilityState === 'hidden') return;
     try {
       const n = await this.notas.fetchOne(this.id);
-      if (this.mode() !== 'locked') return;
+      if (this.mode() !== mode) return;
       if (!n) return void this.mode.set('missing');
       this.remote.set(n);
       if (!sameContent(n, this.saved)) this.load(n);
+      // Lo bloquearon o desbloquearon en otro lado.
+      if (n.pageLocked && mode === 'locked') this.startFrozen();
+      else if (!n.pageLocked && mode === 'frozen') await this.takeEdit(false);
     } catch {
       /* sin conexión: se reintenta en el próximo ciclo */
     }
@@ -533,7 +588,11 @@ export class NotaPage implements OnInit {
         } else if (!this.destroyed) {
           this.mode.set('missing');
         }
-      } catch {
+      } catch (e) {
+        if ((e as { message?: string } | null)?.message?.includes('page_locked')) {
+          if (!this.destroyed) this.lose();
+          return;
+        }
         this.saveState.set('failed');
         if (!this.destroyed) this.saveTimer = setTimeout(() => void this.flush(), RETRY_MS);
       } finally {
@@ -579,7 +638,7 @@ export class NotaPage implements OnInit {
       await this.takeEditAfterReturn();
     } else if (this.mode() === 'editing') {
       void this.renew();
-    } else if (this.mode() === 'locked') {
+    } else if (this.mode() === 'locked' || this.mode() === 'frozen') {
       void this.refresh();
     }
   }
@@ -591,6 +650,7 @@ export class NotaPage implements OnInit {
       if (this.destroyed) return;
       if (!fresh) return void this.mode.set('missing');
       this.load(fresh);
+      if (fresh.pageLocked) return this.startFrozen();
       const lock = await this.notas.acquire(this.id);
       if (this.destroyed) return;
       if (lock === 'ok') this.startEditing(false);

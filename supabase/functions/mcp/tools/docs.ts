@@ -201,16 +201,19 @@ export function registerDocs(server: McpServer, ctx: Context) {
           if (!blocks.length) blocks = [{ id: crypto.randomUUID(), type: 'p', text: '' }];
 
           // Solo se guarda si nadie tomó el doc ni lo cambió desde que se leyó.
-          const saved = check<{ id: string }[]>(
-            await ctx.db
-              .from('notes')
-              .update({ title: title ?? note.title, content: blocks, updated_at: new Date().toISOString() })
-              .eq('user_id', ctx.userId)
-              .eq('id', id)
-              .eq('updated_at', note.updated_at)
-              .or(`lock_until.is.null,lock_until.lt.${new Date().toISOString()}`)
-              .select('id'),
-          );
+          const result = await ctx.db
+            .from('notes')
+            .update({ title: title ?? note.title, content: blocks, updated_at: new Date().toISOString() })
+            .eq('user_id', ctx.userId)
+            .eq('id', id)
+            .eq('updated_at', note.updated_at)
+            .or(`lock_until.is.null,lock_until.lt.${new Date().toISOString()}`)
+            .select('id');
+          // La base rechaza cambiar un doc con «Bloquear edición».
+          if (result.error?.message.includes('page_locked')) {
+            throw new UserError('Ese doc tiene la edición bloqueada. Desbloquéalo en la app para cambiarlo. No se cambió nada.');
+          }
+          const saved = check<{ id: string }[]>(result);
           if (!saved.length) throw new UserError('El doc cambió o se abrió en el editor mientras tanto. No se cambió nada.');
           return reply({ updated: { id, title: title ?? note.title } });
         }),

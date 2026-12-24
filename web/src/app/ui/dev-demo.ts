@@ -215,6 +215,7 @@ export class DevDemo {
     notas.ensureImageUrls = async () => undefined;
     notas.uploadImage = async () => 'demo/foto.svg';
     notas.deleteImage = async () => undefined;
+    notas.setPageLocked = async (id, value) => notas.notes.update((l) => l.map((x) => (x.id === id ? { ...x, pageLocked: value } : x)));
     notas.trashNote = async (id) => {
       const gone = new Set([id, ...notas.descendants(id).map((x) => x.id)]);
       const at = new Date().toISOString();
