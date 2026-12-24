@@ -134,7 +134,9 @@ export const visible = (html: string): string =>
 export function blocksToText(blocks: Block[]): string {
   return blocks
     .map((b) => {
-      const text = visible(b.text ?? '');
+      // Un salto dentro de un bloque va como <br>: así update_doc no lo confunde con otro bloque.
+      const line = (html: string) => visible(html).replace(/\n/g, '<br>');
+      const text = b.type === 'code' ? visible(b.text ?? '') : line(b.text ?? '');
       switch (b.type) {
         case 'h1':
           return `# ${text}`;
@@ -150,8 +152,13 @@ export function blocksToText(blocks: Block[]): string {
           return `> ${text}`;
         case 'callout':
           return `> ${b.icon ?? ''} ${text}`;
+        case 'code': {
+          // Entre cercas, para que al editarlo con update_doc siga siendo código con sus saltos y espacios.
+          const mark = '`'.repeat(Math.max(2, ...(text.match(/`+/g) ?? []).map((m) => m.length)) + 1);
+          return `${mark}\n${text}\n${mark}`;
+        }
         case 'table':
-          return (b.rows ?? []).map((row) => `| ${row.map(visible).join(' | ')} |`).join('\n');
+          return (b.rows ?? []).map((row) => `| ${row.map(line).join(' | ')} |`).join('\n');
         case 'page':
           return b.ref ? `[Subpágina, id ${b.ref}]` : '';
         case 'image':

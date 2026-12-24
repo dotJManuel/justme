@@ -243,7 +243,7 @@ export function serializeBlocks(blocks: Block[]): Block[] {
 
 export const isList = (t: BlockType) => t === 'ul' || t === 'ol' || t === 'todo';
 
-/** Atajos tipo Markdown: «# », «## », «- », «* », «1. », «[] », «> » al inicio de un párrafo. */
+/** Atajos tipo Markdown: «# », «## », «- », «* », «1. », «[] », «> », «```» al inicio de un párrafo. */
 const SHORTCUTS: [RegExp, BlockType][] = [
   [/^## /, 'h2'],
   [/^# /, 'h1'],
@@ -251,6 +251,7 @@ const SHORTCUTS: [RegExp, BlockType][] = [
   [/^1\. /, 'ol'],
   [/^\[ ?\] /, 'todo'],
   [/^> /, 'quote'],
+  [/^```/, 'code'],
 ];
 
 /**
@@ -263,7 +264,9 @@ export function applyShortcut(html: string, caret: number): { type: BlockType; t
     const m = re.exec(visible);
     if (!m || caret !== m[0].length) continue;
     const prefix = escapeHtml(m[0]);
-    return html.startsWith(prefix) ? { type, text: html.slice(prefix.length) } : null;
+    if (!html.startsWith(prefix)) return null;
+    const text = html.slice(prefix.length);
+    return { type, text: type === 'code' ? escapeHtml(plain(text)) : text };
   }
   return null;
 }
@@ -422,7 +425,7 @@ export function headings(blocks: Block[]): Heading[] {
   const out: Heading[] = [];
   for (const b of blocks) {
     if (b.type !== 'h1' && b.type !== 'h2') continue;
-    const text = plain(b.text).trim();
+    const text = plain(b.text).replace(/\s*\n\s*/g, ' ').trim();
     if (text) out.push({ id: b.id, level: b.type === 'h1' ? 1 : 2, text });
   }
   return out;
@@ -464,19 +467,32 @@ export interface MarkdownOptions {
   gfm?: boolean;
 }
 
+/** Código entre cercas de Markdown, más largas que cualquiera que traiga el propio código. */
+function fence(code: string): string {
+  const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((m) => m.length));
+  const mark = '`'.repeat(longest + 1);
+  return mark + '\n' + code + '\n' + mark;
+}
+
 /** Cada bloque como su texto en Markdown (una cadena por bloque). `pageTitle` da el nombre de una subpágina por su id. */
 export function blockLines(blocks: Block[], pageTitle: (id: string) => string = () => 'Subpágina', opts: MarkdownOptions = {}): string[] {
   return blocks.map((b, i) => {
     const t = hasText(b.type) ? inlineToMarkdown(b.text) : '';
+    // Los saltos de Mayús + Enter siguen dentro del mismo bloque: dos espacios al final (el salto de Markdown) y su sangría.
+    const soft = (prefix: string) => t.replace(/\n/g, (opts.gfm ? '  \n' : '\n') + prefix);
+    const flat = t.replace(/\s*\n\s*/g, ' ');
     switch (b.type) {
-      case 'h1': return `# ${t}`;
-      case 'h2': return `## ${t}`;
-      case 'ul': return `- ${t}`;
-      case 'ol': return `${listNumber(blocks, i)}. ${t}`;
-      case 'todo': return `${opts.gfm ? '- ' : ''}${b.done ? '[x]' : '[ ]'} ${t}`;
-      case 'quote': return `> ${t}`;
-      case 'callout': return `> ${b.icon ?? DEFAULT_CALLOUT_ICON} ${t}`;
-      case 'code': return '```\n' + plain(b.text) + '\n```';
+      case 'h1': return `# ${flat}`;
+      case 'h2': return `## ${flat}`;
+      case 'ul': return `- ${soft('  ')}`;
+      case 'ol': {
+        const n = `${listNumber(blocks, i)}. `;
+        return n + soft(' '.repeat(n.length));
+      }
+      case 'todo': return `${opts.gfm ? '- ' : ''}${b.done ? '[x]' : '[ ]'} ${soft('  ')}`;
+      case 'quote': return `> ${soft('> ')}`;
+      case 'callout': return `> ${b.icon ?? DEFAULT_CALLOUT_ICON} ${soft('> ')}`;
+      case 'code': return fence(plain(b.text));
       case 'page': {
         const title = pageTitle(b.ref ?? '');
         const href = opts.pageHref?.(b.ref ?? '') ?? null;
@@ -484,17 +500,17 @@ export function blockLines(blocks: Block[], pageTitle: (id: string) => string = 
       }
       case 'image': {
         const src = opts.imageSrc ? opts.imageSrc(b) : (b.url ?? null);
-        return `![${plain(b.text)}](${src ?? 'imagen'})`;
+        return `![${plain(b.text).replace(/\s*\n\s*/g, ' ')}](${src ?? 'imagen'})`;
       }
       case 'toc': return headings(blocks).map((h) => `${h.level === 2 ? '  ' : ''}- ${h.text}`).join('\n');
       case 'table': {
-        const rows = (b.rows ?? []).map((r) => '| ' + r.map((c) => inlineToMarkdown(c).replace(/\|/g, '\\|')).join(' | ') + ' |');
+        const rows = (b.rows ?? []).map((r) => '| ' + r.map((c) => inlineToMarkdown(c).replace(/\|/g, '\\|').replace(/\n/g, '<br>')).join(' | ') + ' |');
         if (!rows.length) return '';
         const sep = '| ' + (b.rows?.[0] ?? []).map(() => '---').join(' | ') + ' |';
         return [rows[0], sep, ...rows.slice(1)].join('\n');
       }
       case 'hr': return '---';
-      default: return t;
+      default: return soft('');
     }
   });
 }

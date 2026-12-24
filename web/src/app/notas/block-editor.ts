@@ -39,6 +39,7 @@ import {
   moveBlock,
   newBlock,
   newId,
+  codeText,
   pasteLines,
   plain,
   removeBlock,
@@ -61,6 +62,7 @@ import {
 import { ImageError, prepareImage } from './notas.images';
 import { Sortable } from './notas.sortable';
 import { Bleed } from './notas.bleed';
+import { codeBefore, comesFromCode, fencedBlocks, indentOf, insertBlocks, isMessy, paintCode, paintRich, readCode, readRich, trimBreak } from './notas.code';
 import { NotasService } from './notas.service';
 
 /** El arrastre sigue aunque el puntero salga del asa. */
@@ -80,12 +82,19 @@ function capture(el: HTMLElement, pointerId: number) {
 @Directive({ selector: '[appRich]' })
 export class Rich {
   readonly appRich = input.required<string>();
+  /** El bloque es de código: texto plano, con sus saltos y espacios tal cual. */
+  readonly appRichCode = input(false);
   private readonly el = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   constructor() {
     effect(() => {
       const html = this.appRich();
-      if (sanitizeInline(this.el.innerHTML) !== html) this.el.innerHTML = html;
+      if (this.appRichCode()) {
+        const code = plain(html);
+        if (isMessy(this.el) || readCode(this.el) !== code) paintCode(this.el, code);
+        return;
+      }
+      if (readRich(this.el) !== html) paintRich(this.el, html);
     });
   }
 }
@@ -196,7 +205,7 @@ const markOf = (e: KeyboardEvent): Mark | null => {
 /**
  * Editor de bloques con formato en línea. Cada bloque es una línea editable. «/» al inicio de un bloque vacío abre el
  * menú de tipos (texto, títulos, listas, tareas, cita, llamada, tabla, código, subpágina, índice, emoji); «# », «- »,
- * «1. », «[] » y «> » funcionan como en Markdown; Enter parte el bloque, Retroceso al inicio lo une con el anterior y
+ * «1. », «[] » y «> » funcionan como en Markdown; Enter parte el bloque, Mayús + Enter baja de línea sin partirlo, Retroceso al inicio lo une con el anterior y
  * Alt + ↑/↓ lo mueve. Al seleccionar texto aparece una barra (o Ctrl+B, Ctrl+I, Ctrl+Mayús+X, Ctrl+E) para negrita,
  * cursiva, tachado, código y emoji. Con `readonly` se puede leer y seleccionar, pero no cambiar nada.
  */
@@ -335,11 +344,12 @@ const markOf = (e: KeyboardEvent): Mark | null => {
               }
             }
             <div
-              class="rt" [class.empty]="!b.text" [class.done]="b.type === 'todo' && b.done" [appRich]="b.text" [attr.data-id]="b.id"
-              role="textbox" aria-multiline="false" [attr.contenteditable]="readonly() ? 'false' : 'true'" [attr.aria-readonly]="readonly()"
-              [attr.data-ph]="placeholder(b)" [attr.aria-label]="label(b)" spellcheck="true"
+              class="rt" [class.empty]="!b.text" [class.done]="b.type === 'todo' && b.done" [appRich]="b.text" [appRichCode]="b.type === 'code'" [attr.data-id]="b.id"
+              role="textbox" [attr.aria-multiline]="b.type === 'code'" [attr.contenteditable]="readonly() ? 'false' : 'true'" [attr.aria-readonly]="readonly()"
+              [attr.data-ph]="placeholder(b)" [attr.aria-label]="label(b)" [attr.spellcheck]="b.type !== 'code'"
+              [attr.autocapitalize]="b.type === 'code' ? 'off' : null" [attr.autocorrect]="b.type === 'code' ? 'off' : null"
               [attr.aria-expanded]="menuFor() === b.id" [attr.aria-controls]="menuFor() === b.id ? 'slash-menu' : null"
-              (input)="onInput(i, $event)" (keydown)="onKey(i, $event)" (paste)="onPaste(i, $event)" (drop)="onDrop(i, $event)" (dragover)="$event.preventDefault()"
+              (input)="onInput(i, $event)" (beforeinput)="onBeforeInput(i, $event)" (keydown)="onKey(i, $event)" (paste)="onPaste(i, $event)" (drop)="onDrop(i, $event)" (dragover)="$event.preventDefault()"
             ></div>
             @if (menuFor() === b.id && menuItems().length) {
               <ul class="menu" id="slash-menu" role="listbox" aria-label="Tipo de bloque">
@@ -438,7 +448,9 @@ const markOf = (e: KeyboardEvent): Mark | null => {
     .cicon:disabled { cursor: default; }
     .t-code { margin: 4px 0; }
     .t-code .rt {
-      padding: 10px 12px; border-radius: 8px; background: var(--s2); box-shadow: inset 0 0 0 1px var(--bd); font-size: 14px; line-height: 22px; tab-size: 2;
+      padding: 10px 12px; border-radius: 8px; background: var(--s2); box-shadow: inset 0 0 0 1px var(--bd); font-size: 14px; line-height: 22px; tab-size: 4;
+      /* Cada línea se queda en su línea: las largas se recorren de lado en vez de partirse. */
+      white-space: pre; overflow-wrap: normal; word-break: normal; overflow-x: auto;
       font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
     }
     .mark { flex: none; width: 22px; padding-top: 3px; text-align: center; line-height: 26px; color: var(--tx2); font-weight: 700; }
@@ -713,13 +725,60 @@ export class BlockEditor {
 
   /** Lo que hay en el DOM de un bloque de texto, ya en la forma que guarda el modelo (el código, texto plano). */
   private domText(b: Block, el: HTMLElement): string {
-    return b.type === 'code' ? escapeHtml(el.textContent ?? '') : sanitizeInline(el.innerHTML);
+    return b.type === 'code' ? escapeHtml(readCode(el)) : readRich(el);
+  }
+
+  /**
+   * Escribe texto que puede traer saltos (código, o Mayús + Enter en lo demás). Con `insertText` el navegador convierte los saltos en <div> y se perderían al guardar;
+   * así quedan como «\n» y se puede deshacer con Ctrl+Z.
+   */
+  private insertLines(el: HTMLElement, text: string) {
+    const sel = this.selectionIn(el);
+    if (!sel) return;
+    if (!text.includes('\n')) {
+      document.execCommand('insertText', false, text);
+      return;
+    }
+    const atEnd = sel.end >= (el.textContent?.length ?? 0);
+    document.execCommand('insertHTML', false, escapeHtml(text) + (atEnd && text.endsWith('\n') ? '\n' : ''));
+    placeCaret(el, sel.start + text.length);
+    this.revealCaret(el);
+  }
+
+  /** Salto de línea en un bloque de código, con la misma sangría que la línea actual. */
+  private codeNewline(el: HTMLElement) {
+    const range = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null;
+    if (!range || !el.contains(range.startContainer)) return;
+    this.insertLines(el, '\n' + indentOf(codeBefore(el, range.startContainer, range.startOffset)));
+  }
+
+  /** Tras un salto, el código vuelve a verse desde el inicio de la línea si se había recorrido de lado. */
+  private revealCaret(el: HTMLElement) {
+    const rect = getSelection()?.getRangeAt(0).getClientRects()[0];
+    const box = el.getBoundingClientRect();
+    if (!rect || rect.left < box.left + 12) el.scrollLeft = 0;
+  }
+
+  /** Teclados de celular que no avisan la tecla Enter: el salto se escribe igual que con teclado. */
+  protected onBeforeInput(i: number, e: Event) {
+    if (this.readonly() || this.blocks()[i]?.type !== 'code') return;
+    const type = (e as InputEvent).inputType;
+    if (type !== 'insertParagraph' && type !== 'insertLineBreak') return;
+    e.preventDefault();
+    this.codeNewline(e.currentTarget as HTMLElement);
   }
 
   protected onInput(i: number, e: Event) {
     if (this.readonly()) return;
     const el = e.currentTarget as HTMLElement;
     const b = this.blocks()[i];
+    // Si aun así el navegador metió etiquetas en el código, se deja en texto sin mover el cursor.
+    if (b.type === 'code' && isMessy(el) && !(e as InputEvent).isComposing) {
+      const range = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null;
+      const pos = range && el.contains(range.startContainer) ? codeBefore(el, range.startContainer, range.startOffset).length : null;
+      paintCode(el, readCode(el));
+      if (pos !== null) placeCaret(el, pos);
+    }
     let html = this.domText(b, el);
     let type = b.type;
 
@@ -808,7 +867,7 @@ export class BlockEditor {
           const list = this.blocks();
           this.commit({ blocks: [...list.slice(0, i + 1), newBlock(), ...list.slice(i + 1)], caret: { index: i + 1, pos: 0 } });
         } else {
-          document.execCommand('insertText', false, '\n');
+          this.codeNewline(el);
         }
         return;
       }
@@ -820,7 +879,11 @@ export class BlockEditor {
     }
 
     if (e.key === 'Enter') {
-      e.preventDefault(); // Mayús + Enter también parte el bloque: no hay saltos de línea dentro de un bloque
+      e.preventDefault();
+      if (e.shiftKey) {
+        this.insertLines(el, '\n'); // Mayús + Enter: otra línea en el mismo bloque
+        return;
+      }
       const halves = this.halves(el);
       if (!halves) return;
       const current = this.syncText(i, this.domText(b, el));
@@ -876,15 +939,22 @@ export class BlockEditor {
         return;
       }
     }
+    const el = e.currentTarget as HTMLElement;
+    if (b?.type === 'code') {
+      this.insertLines(el, text);
+      return;
+    }
     const lines = text.split('\n');
-    if (lines.length < 2 || b?.type === 'code') {
+    if (lines.length < 2) {
       document.execCommand('insertText', false, text);
       return;
     }
-    const el = e.currentTarget as HTMLElement;
     const halves = this.halves(el);
     if (!halves) return;
-    const edit = pasteLines(this.syncText(i, this.domText(b, el)), i, halves.before, halves.after, lines);
+    const current = this.syncText(i, this.domText(b, el));
+    // Código copiado de un editor o de una página, o cercado con ```: entra como bloque de código, no como párrafos.
+    const code = fencedBlocks(text) ?? (e.clipboardData && comesFromCode(e.clipboardData) ? [newBlock('code', codeText(text.replace(/\n$/, '')))] : null);
+    const edit = (code && insertBlocks(current, i, halves.before, halves.after, code)) ?? pasteLines(current, i, halves.before, halves.after, lines);
     if (edit) this.commit(edit);
   }
 
@@ -953,7 +1023,7 @@ export class BlockEditor {
 
   protected onCaption(i: number, e: Event) {
     if (this.readonly()) return;
-    const html = sanitizeInline((e.currentTarget as HTMLElement).innerHTML);
+    const html = readRich(e.currentTarget as HTMLElement);
     this.replace(i, (b) => ({ ...b, text: html }));
   }
 
@@ -973,6 +1043,10 @@ export class BlockEditor {
     }
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (e.shiftKey) {
+        this.insertLines(e.currentTarget as HTMLElement, '\n');
+        return;
+      }
       const list = this.blocks();
       this.commit({ blocks: [...list.slice(0, i + 1), newBlock(), ...list.slice(i + 1)], caret: { index: i + 1, pos: 0 } });
       return;
@@ -1155,7 +1229,7 @@ export class BlockEditor {
 
   protected onCell(i: number, r: number, c: number, e: Event) {
     if (this.readonly()) return;
-    const html = sanitizeInline((e.currentTarget as HTMLElement).innerHTML);
+    const html = readRich(e.currentTarget as HTMLElement);
     this.setRows(i, (rows) => tableSetCell(rows, r, c, html));
   }
 
@@ -1206,7 +1280,8 @@ export class BlockEditor {
 
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (r < last.r) this.focusCell(b.id, r + 1, c);
+      if (e.shiftKey) this.insertLines(el, '\n');
+      else if (r < last.r) this.focusCell(b.id, r + 1, c);
       else {
         this.setRows(i, (x) => tableAddRow(x, x.length));
         this.focusCell(b.id, last.r + 1, c);
@@ -1613,8 +1688,8 @@ export class BlockEditor {
     const id = el.dataset['id'];
     const i = this.blocks().findIndex((b) => b.id === id);
     if (i < 0) return;
-    const html = sanitizeInline(el.innerHTML);
     const cell = el.dataset['cell'];
+    const html = cell ? readRich(el) : this.domText(this.blocks()[i], el);
     if (cell) {
       const [r, c] = cell.split(',').map(Number);
       this.setRows(i, (rows) => tableSetCell(rows, r, c, html));
@@ -1712,7 +1787,7 @@ export class BlockEditor {
     const after = document.createRange();
     after.selectNodeContents(el);
     after.setStart(range.endContainer, range.endOffset);
-    return { before: fragmentHtml(before.cloneContents()), after: fragmentHtml(after.cloneContents()) };
+    return { before: fragmentHtml(before.cloneContents()), after: trimBreak(fragmentHtml(after.cloneContents())) };
   }
 
   /** ¿El cursor está en la primera (o última) línea visible del bloque? Ahí las flechas pasan al bloque vecino. */
@@ -1720,6 +1795,15 @@ export class BlockEditor {
     const sel = getSelection();
     if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
     const range = sel.getRangeAt(0);
+    if (el.closest('.t-code')) {
+      // Se mira el texto: en una línea vacía el cursor no tiene medidas.
+      const before = codeBefore(el, range.startContainer, range.startOffset);
+      return !(up ? before : readCode(el).slice(before.length)).includes('\n');
+    }
+    // Con saltos de Mayús + Enter de por medio todavía no es la orilla.
+    const at = offsetIn(el, range.startContainer, range.startOffset);
+    const text = el.textContent ?? '';
+    if ((up ? text.slice(0, at) : text.slice(at).replace(/\n$/, '')).includes('\n')) return false;
     const box = el.getBoundingClientRect();
     const line = parseFloat(getComputedStyle(el).lineHeight) || 26;
     const rect = range.getClientRects()[0] ?? range.startContainer.parentElement?.getBoundingClientRect() ?? box;

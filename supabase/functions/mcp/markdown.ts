@@ -25,7 +25,7 @@ export function inline(raw: string): string {
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s<>"')]+)\)/g, (_m, label: string, url: string) =>
       keep(`<a href="${escapeHtml(url)}">${marks(escapeHtml(label))}</a>`),
     );
-  return marks(escapeHtml(text)).replace(/\u0000(\d+)\u0000/g, (_m, i: string) => kept[Number(i)]);
+  return marks(escapeHtml(text)).replace(/&lt;br *\/?&gt;/gi, '\n').replace(/\u0000(\d+)\u0000/g, (_m, i: string) => kept[Number(i)]);
 }
 
 const block = (type: string, text = '', extra: Partial<Block> = {}): NewBlock => ({
@@ -40,7 +40,7 @@ const cells = (line: string): string[] =>
     .trim()
     .replace(/^\||\|$/g, '')
     .split('|')
-    .slice(0, 8)
+    .slice(0, 30)
     .map((c) => inline(c.trim().slice(0, 2000)));
 
 export function markdownToBlocks(markdown: string): NewBlock[] {
@@ -52,7 +52,9 @@ export function markdownToBlocks(markdown: string): NewBlock[] {
     if (!line) continue;
     if (line.startsWith('```')) {
       const code: string[] = [];
-      while (++i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i]);
+      // Cierra una línea que solo tenga una cerca igual o más larga que la que abrió.
+      const mark = line.match(/^`+/)![0];
+      while (++i < lines.length && !(lines[i].trim().startsWith(mark) && /^`+$/.test(lines[i].trim()))) code.push(lines[i]);
       out.push(block('code', escapeHtml(code.join('\n').slice(0, 20000))));
     } else if (line.startsWith('|')) {
       const rows: string[][] = [];
